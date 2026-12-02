@@ -5,10 +5,20 @@ import pytest
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 from google.genai import errors
-
+from app.core.circuit_breaker import CircuitBreaker
 from app.services import llm_service
 
+@pytest.fixture(autouse=True)
+def reset_circuit_breaker(monkeypatch):
 
+    monkeypatch.setattr(
+        llm_service,
+        "gemini_circuit",
+        CircuitBreaker(
+            failure_threshold=2,
+            recovery_timeout=60
+        )
+    )
 # Prepare a fake Gemini client
 @pytest.fixture
 def gemini_mock(monkeypatch):

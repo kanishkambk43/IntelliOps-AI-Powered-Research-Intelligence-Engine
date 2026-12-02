@@ -28,6 +28,9 @@ class Settings(BaseSettings):
     GROQ_API_KEY: str = ""
     GROQ_MODEL: str = "openai/gpt-oss-120b"
 
+    # Circuit Breaker Settings
+    GEMINI_FAILURE_THRESHOLD: int = 2
+    GEMINI_RECOVERY_TIMEOUT: float = 60.0
     @property #function into a variable
     def async_database_url(self) -> str:
         return (
