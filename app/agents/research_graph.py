@@ -1,16 +1,16 @@
 from app.services.llm_service import generate_with_fallback
 from typing import Literal, TypedDict
-from google import genai
 from langgraph.graph import END, START, StateGraph
 from sqlalchemy.ext.asyncio import AsyncSession
 from app.mcp.client import search_web_via_mcp
-from app.core.config import settings
 from app.rag.retriever import RAGRetriever
 import traceback
+from app.core.enums import ResearchStatus
 
 # 1. The Clipboard: Holds state across the entire graph
 # 1. Update ResearchState to include 'sources'
 class ResearchState(TypedDict):
+
     original_query: str
     search_query: str
     db: AsyncSession
@@ -19,6 +19,7 @@ class ResearchState(TypedDict):
     retry_count: int
     is_relevant: bool
     report: str
+    status: str
 
 
 # 2. Update Station 1 (retrieve_node) to return both context and clean source labels
@@ -141,65 +142,99 @@ async def web_search_node(state: ResearchState) -> dict:
 
 
 
+
 async def synthesize_node(state: ResearchState) -> dict:
+
     print("--> [Station 4: Synthesize] Generating final report...")
-    
 
     if state.get("is_relevant"):
+
         active_context = state.get("context", [])
         active_sources = state.get("sources", [])
+
     else:
+
         active_context = [
-            c for c in state.get("context", []) if "--- LIVE WEB SEARCH RESULTS ---" in c
-        ]
-        active_sources = [
-            s for s in state.get("sources", []) if s.startswith("http")
+            c for c in state.get("context", [])
+            if "--- LIVE WEB SEARCH RESULTS ---" in c
         ]
 
-    combined_context = "\n\n".join(active_context)
-    context_block = (
-        combined_context
-        if combined_context
-        else "No internal documents or web results matched this query."
-    )
+        active_sources = [
+            s for s in state.get("sources", [])
+            if s.startswith("http")
+        ]
+
+    combined_context = "\n\n".join(active_context).strip()
+
+    # CASE 1: No evidence available
+    if not combined_context:
+
+        return {
+            "report": (
+                "## Research Unavailable\n\n"
+                "No relevant internal documents or web results "
+                "were found for this query."
+            ),
+            "sources": [],
+            "status": ResearchStatus.FAILED.value,
+        }
 
     prompt = (
-        "You are IntelliOps, a senior research analyst producing structured intelligence briefings.\n"
-        "Use ONLY the context provided below. Do not invent facts or numbers.\n\n"
-        "Format your report cleanly in Markdown using these exact sections:\n"
+        "You are IntelliOps, a senior research analyst "
+        "producing structured intelligence briefings.\n"
+        "Use ONLY the context provided below. "
+        "Do not invent facts or numbers.\n\n"
+
+        "Format your report cleanly in Markdown "
+        "using these exact sections:\n"
+
         "## Executive Summary\n"
-        "A direct, 2-3 sentence answer to the user's question with key figures bolded.\n\n"
+        "A direct, 2-3 sentence answer to the user's "
+        "question with key figures bolded.\n\n"
+
         "## Key Findings\n"
-        "- Bullet points breaking down specific facts, metrics, dates, or trends found in the sources.\n"
-        "- Cite the source inline as [Source Name](URL) or (`filename`) right next to each claim.\n\n"
+        "- Bullet points breaking down specific facts, "
+        "metrics, dates, or trends found in the sources.\n"
+        "- Cite the source inline as [Source Name](URL) "
+        "or (`filename`) right next to each claim.\n\n"
+
         "## Data Freshness & Gaps\n"
-        "Briefly note any missing details, conflicting numbers across sources, or if real-time data could not be verified.\n\n"
-        f"Context:\n{context_block}\n\n"
+        "Briefly note any missing details, conflicting "
+        "numbers across sources, or if real-time data "
+        "could not be verified.\n\n"
+
+        f"Context:\n{combined_context}\n\n"
         f"User Question: {state['original_query']}"
     )
 
     report = await generate_with_fallback(
-    prompt,
-    timeout_seconds=8.0,
-    max_attempts=2,
-    fallback_timeout=15.0
+        prompt,
+        timeout_seconds=8.0,
+        max_attempts=2,
+        fallback_timeout=15.0
     )
 
-    if report is None:
-     return {
-        "report": (
-            "## Research Evidence\n\n"
-            "AI report generation is temporarily unavailable. "
-            "Below is the collected research evidence.\n\n"
-            f"{context_block}"
-        ),
-        "sources": active_sources,
-    }
+    # CASE 2: Both LLM providers failed
+    if not report or not report.strip():
 
+        return {
+            "report": (
+                "## Research Evidence\n\n"
+                "AI report generation is temporarily unavailable. "
+                "Below is the collected research evidence.\n\n"
+                f"{combined_context}"
+            ),
+            "sources": active_sources,
+            "status": ResearchStatus.PARTIAL.value,
+        }
+
+    # CASE 3: Successful report generation
     return {
         "report": report,
         "sources": active_sources,
+        "status": ResearchStatus.COMPLETED.value,
     }
+
 
 
 def route_after_grading(state: ResearchState) -> str:

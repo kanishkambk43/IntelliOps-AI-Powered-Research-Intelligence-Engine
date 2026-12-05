@@ -200,7 +200,33 @@ async def test_all_providers_fail(gemini_mock):
     assert gemini_mock.await_count == 2
     groq.assert_awaited_once()
 
+@pytest.mark.asyncio
+async def test_open_circuit_skips_gemini():
 
+    circuit = llm_service.gemini_circuit
+
+    circuit.record_failure(circuit.allow_request())
+    circuit.record_failure(circuit.allow_request())
+
+    with patch.object(
+        llm_service,
+        "call_gemini",
+        new_callable=AsyncMock
+    ) as gemini, patch.object(
+        llm_service,
+        "call_groq",
+        new_callable=AsyncMock,
+        return_value="Groq report"
+    ) as groq:
+
+        result = await llm_service.generate_with_fallback(
+            "Test question"
+        )
+
+    assert result == "Groq report"
+
+    gemini.assert_not_awaited()
+    groq.assert_awaited_once()
 
 #what we are testing 
 '''
