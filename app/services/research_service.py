@@ -6,6 +6,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 import asyncio
 import logging
+from app.core.config import settings
 from app.core.enums import ResearchStatus
 from app.agents.research_graph import research_graph
 from app.models.research import ResearchTask
@@ -22,11 +23,11 @@ class ResearchService:
         payload: ResearchRequest
     ) -> ResearchTask:
 
-        # 1. Save the initial research task
+        # Step 1: Create a pending research task
         new_task = ResearchTask(
             query=payload.query,
             status=ResearchStatus.PENDING.value,
-            sources=[],
+            sources=[]
         )
 
         db.add(new_task)
@@ -34,16 +35,15 @@ class ResearchService:
         await db.refresh(new_task)
 
         task_id = new_task.id
-
         start_time = time.perf_counter()
 
         try:
 
-            # 2. Update status to processing
+            # Step 2: Update status to processing
             new_task.status = ResearchStatus.PROCESSING.value
             await db.commit()
 
-            # 3. Prepare LangGraph state
+            # Step 3: Initialize LangGraph state
             initial_state = {
                 "original_query": payload.query,
                 "search_query": payload.query,
@@ -56,27 +56,26 @@ class ResearchService:
                 "status": ResearchStatus.PROCESSING.value,
             }
 
-            # 4. Execute LangGraph
-            final_state = await research_graph.ainvoke(
-                initial_state
+            # Step 4: Execute research with overall timeout
+            final_state = await asyncio.wait_for(
+                research_graph.ainvoke(initial_state),
+                timeout=settings.RESEARCH_TIMEOUT_SECONDS
             )
 
-            final_status = ResearchStatus(
-                final_state["status"]
-            )
+            # Step 5: Validate final research status
+            final_status = ResearchStatus(final_state["status"])
 
             if final_status not in (
                 ResearchStatus.COMPLETED,
                 ResearchStatus.PARTIAL,
-                ResearchStatus.FAILED,
+                ResearchStatus.FAILED
             ):
                 raise ValueError("Invalid final research status")
 
-            # 5. Update the database record
+            # Step 6: Save research results
             await db.refresh(new_task)
 
             new_task.status = final_status.value
-
             new_task.result = final_state.get("report")
 
             new_task.rewritten_query = final_state.get(
@@ -84,19 +83,51 @@ class ResearchService:
                 payload.query
             )
 
-            new_task.sources = final_state.get(
-                "sources", []
-            )
+            new_task.sources = final_state.get("sources", [])
 
             new_task.execution_time_seconds = round(
-                time.perf_counter() - start_time, 2
+                time.perf_counter() - start_time,
+                2
             )
 
             await db.commit()
 
+        # Step 7: Handle overall research timeout
+        except TimeoutError:
+
+            await db.rollback()
+
+            logger.warning(
+                "Research task %s exceeded the timeout of %s seconds",
+                task_id,
+                settings.RESEARCH_TIMEOUT_SECONDS
+            )
+
+            new_task = await db.get(ResearchTask, task_id)
+
+            if new_task is None:
+                raise RuntimeError("Research task no longer exists")
+
+            new_task.status = ResearchStatus.FAILED.value
+
+            new_task.result = (
+                "Research could not be completed within "
+                f"{settings.RESEARCH_TIMEOUT_SECONDS:g} seconds. "
+                "Please try again."
+            )
+
+            new_task.sources = []
+
+            new_task.execution_time_seconds = round(
+                time.perf_counter() - start_time,
+                2
+            )
+
+            await db.commit()
+
+        # Step 8: Handle unexpected errors and cancellation
         except (Exception, asyncio.CancelledError) as e:
 
-            # Recover the database transaction
             await db.rollback()
 
             logger.exception(
@@ -104,10 +135,7 @@ class ResearchService:
                 task_id
             )
 
-            new_task = await db.get(
-                ResearchTask,
-                task_id
-            )
+            new_task = await db.get(ResearchTask, task_id)
 
             if new_task is None:
                 raise RuntimeError(
@@ -124,19 +152,19 @@ class ResearchService:
             new_task.sources = []
 
             new_task.execution_time_seconds = round(
-                time.perf_counter() - start_time, 2
+                time.perf_counter() - start_time,
+                2
             )
 
             await db.commit()
 
-            # Do not suppress request cancellation
             if isinstance(e, asyncio.CancelledError):
                 raise
 
+        # Step 9: Return the updated research task
         await db.refresh(new_task)
 
         return new_task
-
 
     @staticmethod
     async def get_task_by_id(db: AsyncSession, task_id: UUID) -> ResearchTask | None:

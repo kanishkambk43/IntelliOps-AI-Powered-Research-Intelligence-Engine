@@ -45,7 +45,7 @@ class Settings(BaseSettings):
         case_sensitive=True,
         extra="ignore",
     )
-
+    RESEARCH_TIMEOUT_SECONDS: float = 60.0
 
 @lru_cache
 def get_settings() -> Settings:
