@@ -7,7 +7,9 @@ from app.api.v1 import documents, health, research
 from app.db.base import Base
 from app.db.session import engine
 from app.models import research as research_model  # noqa: F401
-from app.models import document as document_model  # noqa: F401
+from app.models import document as document_model  # noqa:
+from app.core.provider_health import provider_health
+from app.services.llm_service import gemini_circuit
 
 
 @asynccontextmanager
@@ -51,7 +53,23 @@ def create_application() -> FastAPI:
     return application
 
 
+
 app = create_application()
+
+@app.get("/api/v1/health/providers", tags=["Health"])
+async def get_provider_health():
+
+    metrics = provider_health.get_all_metrics()
+
+    metrics["gemini"]["circuit_state"] = (
+        gemini_circuit.state.value
+    )
+
+    metrics["groq"]["circuit_state"] = None
+
+    return {
+        "providers": metrics
+    }
 
 app.add_middleware(
     CORSMiddleware,

@@ -1,7 +1,7 @@
-
+import time
 import asyncio
 import logging
-
+from app.core.provider_health import provider_health
 from google import genai
 from google.genai import types, errors
 from groq import AsyncGroq
@@ -143,9 +143,53 @@ async def call_groq(
         logger.warning("Groq API error: %s", e)
         return None
 
+async def track_provider_call( #To automatically collect performance statistics.
+    provider: str,
+    operation,
+    **kwargs
+) -> str | None:
 
+    start_time = time.perf_counter()
+
+    try:
+
+        result = await operation(**kwargs)
+
+        latency = time.perf_counter() - start_time
+
+        if result and result.strip():
+
+            provider_health.record_success(
+                provider,
+                latency
+            )
+
+        else:
+
+            provider_health.record_failure(
+                provider,
+                latency
+            )
+
+        return result
+
+    except asyncio.CancelledError:
+
+        provider_health.record_cancellation(provider)
+
+        raise
+
+    except Exception:
+
+        latency = time.perf_counter() - start_time
+
+        provider_health.record_failure(
+            provider,
+            latency
+        )
+
+        raise
 # 3. Automatic LLM Fallback Manager
-
 async def generate_with_fallback(
     prompt: str,
     timeout_seconds: float = 10.0,
@@ -163,25 +207,40 @@ async def generate_with_fallback(
         )
 
         try:
-            result = await call_gemini(
+
+            result = await track_provider_call(
+                provider="gemini",
+                operation=call_gemini,
                 prompt=prompt,
                 timeout_seconds=timeout_seconds,
                 max_attempts=max_attempts
             )
 
         except asyncio.CancelledError:
+
             gemini_circuit.cancel_request(generation)
+
             raise
 
-        if result:
+        except Exception:
 
-            gemini_circuit.record_success(generation)
+            gemini_circuit.record_failure(generation)
 
-            logger.info("Gemini succeeded.")
+            logger.exception("Unexpected Gemini error")
 
-            return result
+            result = None
 
-        gemini_circuit.record_failure(generation)
+        else:
+
+            if result:
+
+                gemini_circuit.record_success(generation)
+
+                logger.info("Gemini succeeded.")
+
+                return result
+
+            gemini_circuit.record_failure(generation)
 
         logger.warning(
             "Gemini failed. Circuit state: %s",
@@ -195,16 +254,27 @@ async def generate_with_fallback(
             gemini_circuit.state.value
         )
 
-    # Fallback provider
     logger.info("Switching to Groq.")
 
-    result = await call_groq(
-        prompt=prompt,
-        timeout_seconds=fallback_timeout
-    )
+    try:
+
+        result = await track_provider_call(
+            provider="groq",
+            operation=call_groq,
+            prompt=prompt,
+            timeout_seconds=fallback_timeout
+        )
+
+    except Exception:
+
+        logger.exception("Unexpected Groq error")
+
+        return None
 
     if result:
+
         logger.info("Groq succeeded.")
+
         return result
 
     logger.error("All available LLM providers failed.")
