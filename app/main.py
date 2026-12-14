@@ -10,7 +10,8 @@ from app.models import research as research_model  # noqa: F401
 from app.models import document as document_model  # noqa:
 from app.core.provider_health import provider_health
 from app.services.llm_service import gemini_circuit
-
+from app.services.task_recovery_service import recover_stuck_tasks
+from app.db.session import AsyncSessionLocal
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
@@ -20,6 +21,8 @@ async def lifespan(app: FastAPI):
         await conn.execute(text("CREATE EXTENSION IF NOT EXISTS vector"))
         # 2. Create all tables (research_tasks and document_chunks)
         await conn.run_sync(Base.metadata.create_all)
+    async with AsyncSessionLocal() as db:
+        await recover_stuck_tasks(db)
     yield
     # --- Runs right AFTER the server shuts down ---
     await engine.dispose()
