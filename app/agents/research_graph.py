@@ -4,9 +4,10 @@ from langgraph.graph import END, START, StateGraph
 from sqlalchemy.ext.asyncio import AsyncSession
 from app.mcp.client import search_web_via_mcp
 from app.rag.retriever import RAGRetriever
-import traceback
 from app.core.enums import ResearchStatus
+import logging
 
+logger = logging.getLogger(__name__)
 # 1. The Clipboard: Holds state across the entire graph
 # 1. Update ResearchState to include 'sources'
 class ResearchState(TypedDict):
@@ -25,7 +26,7 @@ class ResearchState(TypedDict):
 # 2. Update Station 1 (retrieve_node) to return both context and clean source labels
 async def retrieve_node(state: ResearchState) -> dict:
     query_to_use = state.get("search_query") or state["original_query"]
-    print(f"--> [Station 1: Retrieve] Searching database for: '{query_to_use}'")
+    logger.info("Starting internal document retrieval")
     docs = await RAGRetriever.search_similar(
         db=state["db"],
         query=query_to_use,
@@ -46,7 +47,7 @@ async def retrieve_node(state: ResearchState) -> dict:
 
 # 3. Station 2: Fast local relevance check (0 extra API calls, 0 seconds wait)
 async def grade_documents_node(state: ResearchState) -> dict:
-    print("--> [Station 2: Grade] Checking retrieved documents...")
+    logger.info("Grading document relevance")
     if not state["context"]:
         return {"is_relevant": False}
 
@@ -65,7 +66,7 @@ async def grade_documents_node(state: ResearchState) -> dict:
 
 # 4. Station 3 (Loop): Rewrite the search query if first search missed
 async def rewrite_query_node(state: ResearchState) -> dict:
-    print("--> [Station 3: Rewrite] Rewriting query for better search...")
+    logger.info("Rewriting research query")
     prompt = (
         "Rewrite this engineering question into 3-5 core search keywords "
         "(e.g., 'checkout latency redis outage'). Respond with ONLY the keywords.\n\n"
@@ -87,7 +88,7 @@ async def web_search_node(state: ResearchState) -> dict:
 
     search_query = state.get("search_query") or state["original_query"]
 
-    print(f"--> [Station 3.5: MCP Web Search] Searching for: '{search_query}'")
+    logger.info("Starting MCP web search")
 
     try:
         response = await search_web_via_mcp(
@@ -104,9 +105,8 @@ async def web_search_node(state: ResearchState) -> dict:
 
         print(f"--> [MCP Web Search] Found {len(results)} results.")
 
-    except Exception as e:
-     print(f"[WARN] MCP web search failed: {e}")
-     traceback.print_exc()
+    except Exception:
+     logger.exception("MCP web search failed")
      results = []
 
     if not results:
@@ -145,7 +145,7 @@ async def web_search_node(state: ResearchState) -> dict:
 
 async def synthesize_node(state: ResearchState) -> dict:
 
-    print("--> [Station 4: Synthesize] Generating final report...")
+    logger.info("Generating final research report")
 
     if state.get("is_relevant"):
 

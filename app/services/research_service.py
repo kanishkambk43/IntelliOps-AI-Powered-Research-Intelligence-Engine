@@ -36,6 +36,10 @@ class ResearchService:
 
         task_id = new_task.id
         start_time = time.perf_counter()
+        logger.info(
+    "Research task created: task_id=%s",
+    task_id
+    )
 
         try:
 
@@ -55,6 +59,11 @@ class ResearchService:
                 "report": "",
                 "status": ResearchStatus.PROCESSING.value,
             }
+            # LOG 2: Research workflow started
+            logger.info(
+             "Starting research workflow: task_id=%s",
+             task_id
+            )
 
             # Step 4: Execute research with overall timeout
             final_state = await asyncio.wait_for(
@@ -91,6 +100,13 @@ class ResearchService:
             )
 
             await db.commit()
+        # LOG 3: Research workflow finished
+            logger.info(
+        "Research finished: task_id=%s status=%s duration=%.2fs",
+         task_id,
+        final_status.value,
+        new_task.execution_time_seconds
+        )
 
         # Step 7: Handle overall research timeout
         except TimeoutError:
