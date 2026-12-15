@@ -163,6 +163,10 @@ async def track_provider_call( #To automatically collect performance statistics.
                 provider,
                 latency
             )
+            logger.info(
+    "LLM provider=%s status=success",
+    provider
+          )
 
         else:
 
@@ -176,6 +180,10 @@ async def track_provider_call( #To automatically collect performance statistics.
     except asyncio.CancelledError:
 
         provider_health.record_cancellation(provider)
+        logger.warning(
+    "LLM provider=%s status=cancelled",
+    provider
+       )
 
         raise
 
@@ -187,6 +195,10 @@ async def track_provider_call( #To automatically collect performance statistics.
             provider,
             latency
         )
+        logger.warning(
+    "LLM provider=%s status=failed",
+    provider
+       )
 
         raise
 # 3. Automatic LLM Fallback Manager

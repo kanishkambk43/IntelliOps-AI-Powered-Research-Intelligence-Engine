@@ -1,3 +1,4 @@
+import logging
 from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from sqlalchemy import text
@@ -15,7 +16,9 @@ from app.db.session import AsyncSessionLocal
 from app.core.config import settings
 from app.core.logging_config import setup_logging
 from app.middleware.request_id import RequestIDMiddleware
+from app.core.provider_health import provider_health
 
+logger = logging.getLogger(__name__)
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
@@ -74,10 +77,24 @@ async def get_provider_health():
     )
 
     metrics["groq"]["circuit_state"] = None
-
+    log_provider_metrics()
     return {
         "providers": metrics
     }
+
+def log_provider_metrics() -> None:
+    """
+    Log the current Gemini and Groq health metrics.
+    """
+
+    metrics = provider_health.get_all_metrics()
+
+    for provider_name, provider_metrics in metrics.items():
+        logger.info(
+            "Provider health: provider=%s metrics=%s",
+            provider_name,
+            provider_metrics
+        )
 
 app.add_middleware(
     CORSMiddleware,
