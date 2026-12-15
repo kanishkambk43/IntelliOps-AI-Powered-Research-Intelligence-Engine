@@ -12,6 +12,10 @@ from app.core.provider_health import provider_health
 from app.services.llm_service import gemini_circuit
 from app.services.task_recovery_service import recover_stuck_tasks
 from app.db.session import AsyncSessionLocal
+from app.core.config import settings
+from app.core.logging_config import setup_logging
+from app.middleware.request_id import RequestIDMiddleware
+
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
@@ -27,6 +31,7 @@ async def lifespan(app: FastAPI):
     # --- Runs right AFTER the server shuts down ---
     await engine.dispose()
 
+setup_logging(settings.LOG_LEVEL)
 
 def create_application() -> FastAPI:
     application = FastAPI(
@@ -35,7 +40,7 @@ def create_application() -> FastAPI:
         openapi_url=f"{settings.API_V1_PREFIX}/openapi.json",
         lifespan=lifespan,
     )
-
+    application.add_middleware(RequestIDMiddleware)
     # Plug in the v1 routers
     application.include_router(
         health.router,

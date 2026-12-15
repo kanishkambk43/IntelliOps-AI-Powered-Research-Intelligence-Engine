@@ -6,6 +6,7 @@ from app.mcp.client import search_web_via_mcp
 from app.rag.retriever import RAGRetriever
 from app.core.enums import ResearchStatus
 import logging
+from app.core.performance import track_node_time
 
 logger = logging.getLogger(__name__)
 # 1. The Clipboard: Holds state across the entire graph
@@ -24,6 +25,7 @@ class ResearchState(TypedDict):
 
 
 # 2. Update Station 1 (retrieve_node) to return both context and clean source labels
+@track_node_time
 async def retrieve_node(state: ResearchState) -> dict:
     query_to_use = state.get("search_query") or state["original_query"]
     logger.info("Starting internal document retrieval")
@@ -46,6 +48,7 @@ async def retrieve_node(state: ResearchState) -> dict:
 
 
 # 3. Station 2: Fast local relevance check (0 extra API calls, 0 seconds wait)
+@track_node_time
 async def grade_documents_node(state: ResearchState) -> dict:
     logger.info("Grading document relevance")
     if not state["context"]:
@@ -65,6 +68,7 @@ async def grade_documents_node(state: ResearchState) -> dict:
 
 
 # 4. Station 3 (Loop): Rewrite the search query if first search missed
+@track_node_time
 async def rewrite_query_node(state: ResearchState) -> dict:
     logger.info("Rewriting research query")
     prompt = (
@@ -83,7 +87,8 @@ async def rewrite_query_node(state: ResearchState) -> dict:
         "search_query": rewritten or state["original_query"],
         "retry_count": state.get("retry_count", 0) + 1,
     }
-
+#Web Search Node
+@track_node_time
 async def web_search_node(state: ResearchState) -> dict:
 
     search_query = state.get("search_query") or state["original_query"]
@@ -142,9 +147,20 @@ async def web_search_node(state: ResearchState) -> dict:
 
 
 
-
+#Report Synthesis Node
+@track_node_time
 async def synthesize_node(state: ResearchState) -> dict:
+    """
+CITATION FORMATTING RULES:
 
+1. Do not include raw URLs inside the report body.
+2. Do not include long redirect URLs such as /go/v1/...
+3. Use short numbered citations like [1], [2], [3].
+4. Add a "Sources" section at the end of the report.
+5. List source titles in the Sources section.
+6. Do not invent source titles, links, or references.
+7. Use only the sources provided in the research context.
+"""
     logger.info("Generating final research report")
 
     if state.get("is_relevant"):

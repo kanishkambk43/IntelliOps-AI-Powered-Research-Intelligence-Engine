@@ -32,6 +32,8 @@ class Settings(BaseSettings):
     # Circuit Breaker Settings
     GEMINI_FAILURE_THRESHOLD: int = 2
     GEMINI_RECOVERY_TIMEOUT: float = 60.0
+    #Logging
+    LOG_LEVEL: str = "INFO"
     @property #function into a variable
     def async_database_url(self) -> str:
         return (
